@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Oran Takip</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#14202B">
+<style>
+:root{--bg:#EEF0F3;--card:#fff;--ink:#14202B;--mute:#6B7885;--line:#D9DEE4;--down:#0B7A75;--up:#B4452F;--accent:#14202B;--onaccent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#10171E;--card:#1A242E;--ink:#E8EDF2;--mute:#8A98A6;--line:#2A3743;--down:#3CC5BC;--up:#F0866F;--accent:#E8EDF2;--onaccent:#10171E}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{position:sticky;top:0;background:var(--bg);padding:12px 14px 8px;border-bottom:1px solid var(--line);z-index:5}
+h1{font-size:20px;margin:0 0 8px;letter-spacing:-.01em}
+.row{display:flex;gap:8px;align-items:center}
+select,input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0}
+select{flex:1}
+button{background:var(--accent);color:var(--onaccent);border:0;font-weight:600}
+button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+#status{font-size:13px;color:var(--mute);margin-top:8px;display:flex;justify-content:space-between;gap:8px}
+main{padding:10px 14px 40px}
+.ev{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:10px}
+.ev.hot{border-left:5px solid var(--down)}
+.t{font-weight:650}
+.m{font-size:13px;color:var(--mute);margin:2px 0 8px}
+.o{display:grid;grid-template-columns:1fr auto auto;gap:4px 10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.o:first-of-type{border-top:0}
+.pct{font-weight:700;min-width:64px;text-align:right}
+.pct.d{color:var(--down)}.pct.u{color:var(--up)}.pct.z{color:var(--mute);font-weight:500}
+.rng{font-size:13px;color:var(--mute)}
+.set{display:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin:10px 14px 0}
+.set.open{display:block}
+.set label{display:block;font-size:13px;color:var(--mute);margin:8px 0 4px}
+.set input{width:100%}
+.empty{text-align:center;color:var(--mute);padding:40px 16px}
+a{color:var(--down)}
+svg{vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+  <h1>Oran Takip</h1>
+  <div class="row">
+    <select id="sport" aria-label="Lig"></select>
+    <button id="go">Yenile</button>
+    <button id="cfg" class="ghost" aria-label="Ayarlar">Ayar</button>
+  </div>
+  <div id="status"><span id="st">Hazır</span><span id="nx"></span></div>
+</header>
+
+<section class="set" id="set">
+  <label for="key">The Odds API anahtarı (the-odds-api.com, ücretsiz)</label>
+  <input id="key" type="password" autocomplete="off" placeholder="Anahtarı yapıştır">
+  <label for="thr">Bildirim eşiği: oran bu kadar % düşünce uyar</label>
+  <input id="thr" type="number" min="1" max="50" value="5">
+  <label for="int">Otomatik yenileme (dakika)</label>
+  <input id="int" type="number" min="1" max="120" value="15">
+  <p class="rng">Ücretsiz planda ayda 500 istek var. Her yenileme 1 istek harcar; 15 dakikada bir yenilersen yaklaşık 5 günde biter, bu yüzden tek lig seçip aralığı uzun tut.</p>
+  <div class="row"><button id="save">Kaydet</button><button id="demo" class="ghost">Örnek veri</button><button id="clr" class="ghost">Geçmişi sil</button></div>
+</section>
+
+<main id="list"><div class="empty">Ayarlardan API anahtarını gir, sonra lig seçip Yenile'ye bas.</div></main>
+
+<script>
+const SPORTS=[["upcoming","Yaklaşan maçlar (tüm sporlar)"],["soccer_turkey_super_league","Süper Lig"],["soccer_epl","Premier Lig"],["soccer_spain_la_liga","La Liga"],["soccer_italy_serie_a","Serie A"],["soccer_germany_bundesliga","Bundesliga"],["soccer_uefa_champs_league","Şampiyonlar Ligi"],["basketball_nba","NBA"],["basketball_euroleague","Euroleague"]];
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let cfg=store.get("cfg",{key:"",thr:5,int:15,sport:"soccer_turkey_super_league"});
+let hist=store.get("hist",{});
+let timer=null,tick=null,nextAt=0,demoMode=false;
+
+SPORTS.forEach(([v,n])=>{const o=document.createElement("option");o.value=v;o.textContent=n;$("sport").appendChild(o)});
+$("sport").value=cfg.sport;$("key").value=cfg.key;$("thr").value=cfg.thr;$("int").value=cfg.int;
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function setStatus(t){$("st").textContent=t}
+
+async function fetchOdds(){
+  if(demoMode)return demoData();
+  const u="https://api.the-odds-api.com/v4/sports/"+encodeURIComponent(cfg.sport)+"/odds/?regions=eu,uk&markets=h2h&oddsFormat=decimal&apiKey="+encodeURIComponent(cfg.key);
+  const r=await fetch(u);
+  if(!r.ok){throw new Error(r.status===401?"API anahtarı geçersiz":r.status===429?"Aylık istek limiti doldu":"Sunucu hatası ("+r.status+")")}
+  const left=r.headers.get("x-requests-remaining");
+  if(left)setStatus("Kalan istek: "+left);
+  return r.json();
+}
+
+function avgPrices(ev){
+  const sum={},cnt={};
+  (ev.bookmakers||[]).forEach(b=>{const m=(b.markets||[]).find(x=>x.key==="h2h");if(!m)return;m.outcomes.forEach(o=>{sum[o.name]=(sum[o.name]||0)+o.price;cnt[o.name]=(cnt[o.name]||0)+1})});
+  return Object.keys(sum).map(n=>({name:n,price:sum[n]/cnt[n],n:cnt[n]}));
+}
+
+function process(events){
+  const now=Date.now(),out=[],alerts=[];
+  events.forEach(ev=>{
+    const outs=avgPrices(ev).map(o=>{
+      const k=ev.id+"|"+o.name;
+      const h=hist[k]||(hist[k]={first:o.price,t0:now,pts:[]});
+      const last=h.pts.length?h.pts[h.pts.length-1][1]:null;
+      if(last!==o.price)h.pts.push([now,o.price]);
+      if(h.pts.length>40)h.pts.shift();
+      const chg=(o.price-h.first)/h.first*100;
+      const prev=h.pts.length>1?h.pts[h.pts.length-2][1]:o.price;
+      const step=(o.price-prev)/prev*100;
+      if(step<=-cfg.thr)alerts.push(ev.home_team+" - "+ev.away_team+": "+o.name+" "+prev.toFixed(2)+" → "+o.price.toFixed(2));
+      return {name:o.name,price:o.price,first:h.first,chg,pts:h.pts,n:o.n,t0:h.t0};
+    });
+    if(outs.length)out.push({ev,outs,best:Math.min(...outs.map(o=>o.chg))});
+  });
+  store.set("hist",hist);
+  out.sort((a,b)=>a.best-b.best);
+  return {out,alerts};
+}
+
+function spark(pts,cls){
+  if(pts.length<2)return"";
+  const v=pts.map(p=>p[1]),mn=Math.min(...v),mx=Math.max(...v),w=48,h=18,rg=(mx-mn)||1;
+  const d=v.map((y,i)=>(i/(v.length-1)*w).toFixed(1)+","+(h-(y-mn)/rg*h).toFixed(1)).join(" ");
+  return '<svg width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'" aria-hidden="true"><polyline points="'+d+'" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+}
+
+function render(out){
+  if(!out.length){$("list").innerHTML='<div class="empty">Bu ligde şu an oranı olan maç yok.</div>';return}
+  $("list").innerHTML=out.map(({ev,outs,best})=>{
+    const d=new Date(ev.commence_time).toLocaleString("tr-TR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+    const rows=outs.map(o=>{
+      const c=o.chg,cl=c<=-0.1?"d":c>=0.1?"u":"z";
+      const sign=c>0?"+":"";
+      return '<div class="o"><div>'+esc(o.name)+'<div class="rng">'+o.first.toFixed(2)+' → '+o.price.toFixed(2)+' · '+o.n+' site</div></div><span class="'+cl+'" style="color:var(--'+(cl==="u"?"up":cl==="d"?"down":"mute")+')">'+spark(o.pts)+'</span><span class="pct '+cl+'">'+sign+c.toFixed(1)+'%</span></div>';
+    }).join("");
+    return '<div class="ev'+(best<=-cfg.thr?" hot":"")+'"><div class="t">'+esc(ev.home_team)+' - '+esc(ev.away_team)+'</div><div class="m">'+esc(d)+'</div>'+rows+'</div>';
+  }).join("");
+}
+
+function notify(alerts){
+  if(!alerts.length)return;
+  if(navigator.vibrate)try{navigator.vibrate([200,100,200])}catch(e){}
+  if("Notification" in window&&Notification.permission==="granted"){try{new Notification("Oran düştü",{body:alerts.slice(0,3).join("\n")})}catch(e){}}
+}
+
+async function refresh(){
+  if(!demoMode&&!cfg.key){$("set").classList.add("open");setStatus("Önce API anahtarı gir");return}
+  setStatus("Yükleniyor…");$("go").disabled=true;
+  try{
+    const data=await fetchOdds();
+    const {out,alerts}=process(data);
+    render(out);notify(alerts);
+    setStatus((demoMode?"Örnek veri · ":"")+new Date().toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})+" · "+out.length+" maç"+(alerts.length?" · "+alerts.length+" uyarı":""));
+  }catch(e){setStatus(e.message==="Failed to fetch"?"Bağlantı hatası":e.message)}
+  $("go").disabled=false;schedule();
+}
+
+function schedule(){
+  clearTimeout(timer);clearInterval(tick);
+  if(demoMode)return;
+  const ms=Math.max(1,cfg.int)*60000;nextAt=Date.now()+ms;
+  timer=setTimeout(refresh,ms);
+  tick=setInterval(()=>{const s=Math.max(0,Math.round((nextAt-Date.now())/1000));$("nx").textContent="Sonraki: "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0")},1000);
+}
+
+let demoN=0;
+function demoData(){
+  demoN++;
+  const mk=(id,h,a,p)=>({id,home_team:h,away_team:a,commence_time:new Date(Date.now()+86400000).toISOString(),bookmakers:[{markets:[{key:"h2h",outcomes:[{name:h,price:p[0]},{name:"Draw",price:p[1]},{name:a,price:p[2]}]}]}]});
+  const f=1-demoN*0.04;
+  return [mk("d1","Takım A","Takım B",[2.4*f,3.3,2.9/f]),mk("d2","Takım C","Takım D",[1.8,3.6,4.4*f]),mk("d3","Takım E","Takım F",[2.1,3.1,3.4])];
+}
+
+$("go").onclick=refresh;
+$("cfg").onclick=()=>$("set").classList.toggle("open");
+$("sport").onchange=()=>{cfg.sport=$("sport").value;store.set("cfg",cfg);demoMode=false;refresh()};
+$("save").onclick=()=>{
+  cfg.key=$("key").value.trim();cfg.thr=Math.max(1,+$("thr").value||5);cfg.int=Math.max(1,+$("int").value||15);
+  store.set("cfg",cfg);demoMode=false;$("set").classList.remove("open");
+  if("Notification" in window&&Notification.permission==="default")try{Notification.requestPermission()}catch(e){}
+  refresh();
+};
+$("demo").onclick=()=>{demoMode=true;$("set").classList.remove("open");refresh()};
+$("clr").onclick=()=>{hist={};store.set("hist",hist);demoN=0;setStatus("Geçmiş silindi")};
+if(cfg.key)refresh();
+</script>
+</body>
+</html>
